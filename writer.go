@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/golang/snappy"
+	"github.com/klauspost/compress/snappy"
 )
 
 // WriterOptions define writer specific options.
@@ -54,7 +54,7 @@ type Writer struct {
 	soffs []int     // section offsets in the current block
 
 	buf []byte // plain buffer
-	snp []byte // snappy  buffer
+	cmp []byte // compression buffer
 	tmp []byte // scratch buffer
 
 	index []blockInfo
@@ -180,12 +180,11 @@ func (w *Writer) flush() error {
 	var block []byte
 	switch w.o.Compression {
 	case SnappyCompression:
-		w.snp = snappy.Encode(w.snp[:cap(w.snp)], w.buf)
-		if len(w.snp) < len(w.buf)-len(w.buf)/4 {
-			block = append(w.snp, blockSnappyCompression)
-		} else {
-			block = append(w.buf, blockNoCompression)
-		}
+		w.cmp = snappy.Encode(w.cmp[:cap(w.cmp)], w.buf)
+		block = w.pickBlock(blockSnappyCompression)
+	case ZstdCompression:
+		w.cmp = zstdEnc.EncodeAll(w.buf, w.cmp[:0])
+		block = w.pickBlock(blockZstdCompression)
 	default:
 		block = append(w.buf, blockNoCompression)
 	}
@@ -196,4 +195,13 @@ func (w *Writer) flush() error {
 	w.blen = 0
 
 	return w.writeRaw(block)
+}
+
+// pickBlock returns w.cmp tagged with codec if it saved at least 25%,
+// otherwise the uncompressed buffer.
+func (w *Writer) pickBlock(codec byte) []byte {
+	if len(w.cmp) < len(w.buf)-len(w.buf)/4 {
+		return append(w.cmp, codec)
+	}
+	return append(w.buf, blockNoCompression)
 }

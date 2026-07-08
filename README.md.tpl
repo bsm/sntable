@@ -1,12 +1,13 @@
 # SNTable
 
-[![GoDoc](https://godoc.org/github.com/bsm/sntable?status.svg)](https://godoc.org/github.com/bsm/sntable)
-[![Build Status](https://travis-ci.org/bsm/sntable.png?branch=master)](https://travis-ci.org/bsm/sntable)
+[![Go Reference](https://pkg.go.dev/badge/github.com/bsm/sntable.svg)](https://pkg.go.dev/github.com/bsm/sntable)
+[![Test](https://github.com/bsm/sntable/actions/workflows/test.yml/badge.svg)](https://github.com/bsm/sntable/actions/workflows/test.yml)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 
 Custom [SSTable](https://www.igvita.com/2012/02/06/sstable-and-log-structured-storage-leveldb/) implementation
 for [Go](https://golang.org). Instead of arbitrary bytes strings, this implementation assumes numeric 8-byte (`uint64`)
-keys.
+keys. Blocks can be stored uncompressed or compressed with [Snappy](https://github.com/klauspost/compress) (default)
+or [Zstandard](https://github.com/klauspost/compress).
 
 ## Examples
 
@@ -16,7 +17,6 @@ keys.
 package main
 
 import (
-	"io/ioutil"
 	"log"
 	"os"
 
@@ -33,7 +33,6 @@ func main() {{ "ExampleWriter" | code }}
 package main
 
 import (
-	"io/ioutil"
 	"log"
 	"os"
 

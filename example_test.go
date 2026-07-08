@@ -1,7 +1,6 @@
 package sntable_test
 
 import (
-	"io/ioutil"
 	"log"
 	"os"
 
@@ -10,11 +9,11 @@ import (
 
 func ExampleWriter() {
 	// create a file
-	f, err := ioutil.TempFile("", "sntable-example")
+	f, err := os.CreateTemp("", "sntable-example")
 	if err != nil {
 		log.Fatalln(err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	// wrap writer around file, append (neglecting errors for demo purposes)
 	w := sntable.NewWriter(f, nil)
@@ -39,7 +38,7 @@ func ExampleReader() {
 	if err != nil {
 		log.Fatalln(err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	// get file size
 	fs, err := f.Stat()

@@ -4,19 +4,9 @@ import (
 	"bytes"
 	"fmt"
 	"math/rand"
-	"testing"
 
 	"github.com/bsm/sntable"
-	. "github.com/onsi/ginkgo"
-	. "github.com/onsi/gomega"
 )
-
-func TestSuite(t *testing.T) {
-	RegisterFailHandler(Fail)
-	RunSpecs(t, "sntable")
-}
-
-// --------------------------------------------------------------------
 
 func seedReader(sz int) (*sntable.Reader, error) {
 	buf := new(bytes.Buffer)
