@@ -13,7 +13,7 @@ func ExampleWriter() {
 	if err != nil {
 		log.Fatalln(err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	// wrap writer around file, append (neglecting errors for demo purposes)
 	w := sntable.NewWriter(f, nil)
@@ -38,7 +38,7 @@ func ExampleReader() {
 	if err != nil {
 		log.Fatalln(err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	// get file size
 	fs, err := f.Stat()

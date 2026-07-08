@@ -21,7 +21,7 @@ func TestWriter(t *testing.T) {
 	t.Run("prevent out-of-order appends", func(t *testing.T) {
 		buf := new(bytes.Buffer)
 		w := sntable.NewWriter(buf, nil)
-		defer w.Close()
+		defer func() { _ = w.Close() }()
 
 		ok(t, w.Append(20, testdata))
 		errMsg(t, w.Append(19, testdata), `sntable: attempted an out-of-order append, 19 must be > 20`)

@@ -229,7 +229,7 @@ func (r *BlockReader) SeekSection(key uint64) *SectionReader {
 
 // Release releases the block reader and frees up resources. The reader must not be used
 // after this method is called.
-func (r *BlockReader) Release() { bufPool.Put(r.block) }
+func (r *BlockReader) Release() { releaseBuffer(r.block) }
 
 // The starting offset of the section within the block.
 func (r *BlockReader) sectionOffset(spos int) int {
@@ -398,8 +398,8 @@ var bufPool sync.Pool
 
 func fetchBuffer(sz int) []byte {
 	if v := bufPool.Get(); v != nil {
-		if p := v.([]byte); sz <= cap(p) {
-			return p[:sz]
+		if p := v.(*[]byte); sz <= cap(*p) {
+			return (*p)[:sz]
 		}
 	}
 	return make([]byte, sz)
@@ -407,6 +407,6 @@ func fetchBuffer(sz int) []byte {
 
 func releaseBuffer(p []byte) {
 	if cap(p) != 0 {
-		bufPool.Put(p)
+		bufPool.Put(&p)
 	}
 }
