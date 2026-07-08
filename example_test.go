@@ -1,7 +1,6 @@
 package sntable_test
 
 import (
-	"io/ioutil"
 	"log"
 	"os"
 
@@ -10,7 +9,7 @@ import (
 
 func ExampleWriter() {
 	// create a file
-	f, err := ioutil.TempFile("", "sntable-example")
+	f, err := os.CreateTemp("", "sntable-example")
 	if err != nil {
 		log.Fatalln(err)
 	}

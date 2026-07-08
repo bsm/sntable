@@ -1,13 +1,13 @@
-default: vet test
-
-vet:
-	go vet ./...
+default: test
 
 test:
 	go test ./...
 
-.PHONY: vet test
+bench:
+	go test ./... -run=NONE -bench=. -benchmem
 
-# go get -u github.com/davelondon/rebecca/cmd/becca
+lint:
+	golangci-lint run
+
 README.md: README.md.tpl
 	becca -package github.com/bsm/sntable

@@ -7,7 +7,7 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/golang/snappy"
+	"github.com/klauspost/compress/snappy"
 )
 
 // Reader instances can seek and iterate across data in tables.
@@ -159,6 +159,15 @@ func (r *Reader) readBlock(bpos int) (*BlockReader, error) {
 		plain := fetchBuffer(sz)
 		if block, err = snappy.Decode(plain, raw[:cBitPos]); err != nil {
 			releaseBuffer(plain)
+			return nil, err
+		}
+	case blockZstdCompression:
+		defer releaseBuffer(raw)
+
+		// ponytail: DecodeAll allocates a fresh buffer per block (no pooled sizing
+		// like snappy's DecodedLen); the result is returned to bufPool on Release.
+		var err error
+		if block, err = zstdDec.DecodeAll(raw[:cBitPos], nil); err != nil {
 			return nil, err
 		}
 	default:

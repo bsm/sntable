@@ -1,12 +1,23 @@
 package sntable
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/klauspost/compress/zstd"
+)
 
 var magic = []byte{71, 39, 134, 190, 31, 122, 101, 219}
 
 const (
 	blockNoCompression     = 0
 	blockSnappyCompression = 1
+	blockZstdCompression   = 2
+)
+
+// Shared, concurrency-safe zstd codec instances for the block EncodeAll/DecodeAll APIs.
+var (
+	zstdEnc, _ = zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault))
+	zstdDec, _ = zstd.NewReader(nil)
 )
 
 // ErrNotFound is returned by the reader when a key cannot be found.
@@ -30,12 +41,13 @@ type blockInfo struct {
 type Compression byte
 
 func (c Compression) isValid() bool {
-	return c >= SnappyCompression && c <= unknownCompression
+	return c >= SnappyCompression && c < unknownCompression
 }
 
 // Supported compression codecs
 const (
 	SnappyCompression Compression = iota
 	NoCompression
+	ZstdCompression
 	unknownCompression
 )
