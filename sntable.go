@@ -6,7 +6,14 @@ import (
 	"github.com/klauspost/compress/zstd"
 )
 
+// magic terminates a v1 footer (16 bytes: indexOffset uint64 + magic).
 var magic = []byte{71, 39, 134, 190, 31, 122, 101, 219}
+
+// magicBloom terminates a v2 footer (24 bytes: indexOffset uint64 +
+// bloomOffset uint64 + magicBloom). A v2 footer is only written when a bloom
+// filter is present, so files without a filter stay byte-identical to v1 and
+// older readers keep working.
+var magicBloom = []byte{71, 39, 134, 190, 31, 122, 101, 220}
 
 const (
 	blockNoCompression     = 0
