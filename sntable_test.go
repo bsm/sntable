@@ -23,7 +23,7 @@ func seedTable(buf *bytes.Buffer, sz int) error {
 	rnd := rand.New(rand.NewSource(1))
 	val := make([]byte, 128)
 
-	for i := 0; i < sz; i++ {
+	for i := range sz {
 		key := uint64(i * 4)
 		if _, err := rnd.Read(val); err != nil {
 			return err

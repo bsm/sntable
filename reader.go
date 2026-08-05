@@ -15,28 +15,32 @@ type Reader struct {
 	r io.ReaderAt
 
 	index     []blockInfo
-	maxOffset int64
+	maxOffset int64        // exclusive upper bound of the last data block
+	bloom     *bloomFilter // nil unless the file carries one
 }
 
 // NewReader opens a reader.
 func NewReader(r io.ReaderAt, size int64) (*Reader, error) {
-	tmp := make([]byte, 16+binary.MaxVarintLen64)
-
-	// read footer
-	footerOffset := size - 16
-	if _, err := r.ReadAt(tmp[:16], footerOffset); err != nil {
+	indexOffset, bloomOffset, footerOffset, err := readFooter(r, size)
+	if err != nil {
 		return nil, err
 	}
 
-	// parse footer
-	if !bytes.Equal(tmp[8:16], magic) {
-		return nil, errBadMagic
+	// The bloom section, when present, sits between the last data block and the
+	// index, so it bounds the last block instead of the index doing so.
+	maxOffset := indexOffset
+	var bloom *bloomFilter
+	if bloomOffset > 0 {
+		maxOffset = bloomOffset
+		if bloom, err = readBloomFilter(r, bloomOffset); err != nil {
+			return nil, err
+		}
 	}
-	indexOffset := int64(binary.LittleEndian.Uint64(tmp[:8]))
 
 	// read index
 	var index []blockInfo
 	var info blockInfo
+	tmp := make([]byte, 2*binary.MaxVarintLen64)
 
 	for pos := indexOffset; pos < footerOffset; {
 		tmp = tmp[:2*binary.MaxVarintLen64]
@@ -44,8 +48,7 @@ func NewReader(r io.ReaderAt, size int64) (*Reader, error) {
 			tmp = tmp[:int(x)]
 		}
 
-		_, err := r.ReadAt(tmp, pos)
-		if err != nil {
+		if _, err := r.ReadAt(tmp, pos); err != nil {
 			return nil, err
 		}
 
@@ -64,8 +67,34 @@ func NewReader(r io.ReaderAt, size int64) (*Reader, error) {
 		r: r,
 
 		index:     index, // block offsets
-		maxOffset: indexOffset,
+		maxOffset: maxOffset,
+		bloom:     bloom,
 	}, nil
+}
+
+// readFooter reads the trailing footer and returns the index offset, the bloom
+// offset (0 if absent), and the offset at which the footer begins. It accepts
+// both the 16-byte v1 footer and the 24-byte v2 (bloom) footer.
+func readFooter(r io.ReaderAt, size int64) (indexOffset, bloomOffset, footerOffset int64, err error) {
+	// Read up to the larger footer; a v2 footer is 24 bytes, a v1 footer 16.
+	n := min(int64(24), size)
+	buf := make([]byte, n)
+	if _, err = r.ReadAt(buf, size-n); err != nil {
+		return 0, 0, 0, err
+	}
+
+	// v2: 24-byte footer ending in magicBloom.
+	if n >= 24 && bytes.Equal(buf[n-8:], magicBloom) {
+		indexOffset = int64(binary.LittleEndian.Uint64(buf[n-24:]))
+		bloomOffset = int64(binary.LittleEndian.Uint64(buf[n-16:]))
+		return indexOffset, bloomOffset, size - 24, nil
+	}
+	// v1: 16-byte footer ending in magic.
+	if n >= 16 && bytes.Equal(buf[n-8:], magic) {
+		indexOffset = int64(binary.LittleEndian.Uint64(buf[n-16:]))
+		return indexOffset, 0, size - 16, nil
+	}
+	return 0, 0, 0, errBadMagic
 }
 
 // NumBlocks returns the number of stored blocks.
@@ -77,6 +106,12 @@ func (r *Reader) NumBlocks() int {
 // appends it to dst instead of allocating a new byte slice.
 // It may return an ErrNotFound error.
 func (r *Reader) Append(dst []byte, key uint64) ([]byte, error) {
+	// A present bloom filter rejects most absent keys here, before any block is
+	// read or decompressed. This is the main payoff of the filter.
+	if r.bloom != nil && !r.bloom.has(key) {
+		return dst, ErrNotFound
+	}
+
 	iter, err := r.Seek(key)
 	if err != nil {
 		return dst, err

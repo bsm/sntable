@@ -1,6 +1,7 @@
 package sntable_test
 
 import (
+	"bytes"
 	"fmt"
 	"testing"
 
@@ -143,7 +144,7 @@ func TestReader(t *testing.T) {
 			equal(t, section.Key(), uint64(192))
 			hasSuffix(t, section.Value(), "0192")
 
-			for i := 0; i < 12; i++ {
+			for range 12 {
 				isTrue(t, section.More())
 				isTrue(t, section.Next())
 			}
@@ -176,7 +177,7 @@ func TestReader(t *testing.T) {
 			equal(t, iter.Key(), uint64(4))
 			hasSuffix(t, iter.Value(), "0004")
 
-			for i := 0; i < 97; i++ {
+			for range 97 {
 				isTrue(t, iter.More())
 				isTrue(t, iter.Next())
 			}
@@ -225,4 +226,71 @@ func TestReader(t *testing.T) {
 			ok(t, iter.Err())
 		})
 	})
+}
+
+// buildBloomTable writes n keys (0,2,4,...) with the given options and returns
+// a reader.
+func buildBloomTable(t *testing.T, n int, o *sntable.WriterOptions) *sntable.Reader {
+	t.Helper()
+
+	var buf bytes.Buffer
+	w := sntable.NewWriter(&buf, o)
+	for i := range n {
+		key := uint64(i * 2) // only even keys are present
+		if err := w.Append(key, []byte{byte(i), byte(i >> 8)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ok(t, w.Close())
+
+	r, err := sntable.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	ok(t, err)
+	return r
+}
+
+func TestReader_withBloom(t *testing.T) {
+	const n = 5000
+	opts := &sntable.WriterOptions{
+		Compression:       sntable.NoCompression,
+		BloomBitsPerKey:   10,
+		BloomExpectedKeys: n,
+	}
+	r := buildBloomTable(t, n, opts)
+
+	// every present (even) key resolves
+	for i := range n {
+		val, err := r.Get(uint64(i * 2))
+		ok(t, err)
+		equal(t, val[0], byte(i))
+	}
+
+	// odd keys are absent
+	for i := range n {
+		_, err := r.Get(uint64(i*2 + 1))
+		errIs(t, err, sntable.ErrNotFound)
+	}
+
+	// a key past the end is absent
+	_, err := r.Get(uint64(n * 4))
+	errIs(t, err, sntable.ErrNotFound)
+}
+
+// TestReader_bloomMatchesNoBloom asserts the filter changes performance, not
+// results: the same query set gives identical answers with and without it.
+func TestReader_bloomMatchesNoBloom(t *testing.T) {
+	const n = 2000
+	plain := buildBloomTable(t, n, &sntable.WriterOptions{Compression: sntable.NoCompression})
+	withBloom := buildBloomTable(t, n, &sntable.WriterOptions{
+		Compression:       sntable.NoCompression,
+		BloomBitsPerKey:   10,
+		BloomExpectedKeys: n,
+	})
+
+	for key := range uint64(n*2 + 50) {
+		vp, ep := plain.Get(key)
+		vb, eb := withBloom.Get(key)
+		if (ep == nil) != (eb == nil) || !bytes.Equal(vp, vb) {
+			t.Fatalf("mismatch at key %d: plain=(%v,%v) bloom=(%v,%v)", key, vp, ep, vb, eb)
+		}
+	}
 }

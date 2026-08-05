@@ -23,6 +23,20 @@ type WriterOptions struct {
 	// The compression codec to use.
 	// Default: SnappyCompression.
 	Compression Compression
+
+	// BloomBitsPerKey enables an in-file bloom filter with this many bits per
+	// key. 10 gives a ~1% false-positive rate. Zero (the default) disables the
+	// filter and keeps the file format identical to older versions.
+	//
+	// A filter lets the reader answer "definitely absent" without reading a
+	// data block, which is a large win when most lookups miss.
+	BloomBitsPerKey int
+
+	// BloomExpectedKeys sizes the bloom filter up front so the writer never has
+	// to buffer keys. It is required when BloomBitsPerKey > 0. A rough estimate
+	// is fine: too low only raises the false-positive rate, it never causes a
+	// false negative.
+	BloomExpectedKeys int
 }
 
 func (o *WriterOptions) norm() *WriterOptions {
@@ -58,14 +72,23 @@ type Writer struct {
 	tmp []byte // scratch buffer
 
 	index []blockInfo
+	bloom *bloomFilter // nil unless enabled via options
 }
 
 // NewWriter wraps a writer and returns a Writer.
 func NewWriter(w io.Writer, o *WriterOptions) *Writer {
+	oo := o.norm()
+
+	var bloom *bloomFilter
+	if oo.BloomBitsPerKey > 0 {
+		bloom = newBloomFilter(oo.BloomExpectedKeys, oo.BloomBitsPerKey)
+	}
+
 	return &Writer{
-		w:   w,
-		o:   o.norm(),
-		tmp: make([]byte, 2*binary.MaxVarintLen64),
+		w:     w,
+		o:     oo,
+		tmp:   make([]byte, 2*binary.MaxVarintLen64),
+		bloom: bloom,
 	}
 }
 
@@ -83,6 +106,10 @@ func (w *Writer) Append(key uint64, value []byte) error {
 		if err := w.flush(); err != nil {
 			return err
 		}
+	}
+
+	if w.bloom != nil {
+		w.bloom.add(key)
 	}
 
 	skey := key
@@ -112,12 +139,26 @@ func (w *Writer) Close() error {
 		return err
 	}
 
+	// The bloom section sits between the data blocks and the index, so its
+	// start doubles as the exclusive upper bound of the last data block.
+	var bloomOffset int64
+	if w.bloom != nil {
+		bloomOffset = w.block.Offset
+		n, err := w.bloom.writeTo(w.w)
+		if err != nil {
+			return err
+		}
+		// writeTo goes straight to the underlying writer, so account for the
+		// bytes it wrote to keep block.Offset (our running file position) exact.
+		w.block.Offset += int64(n)
+	}
+
 	indexOffset := w.block.Offset
 	if err := w.writeIndex(); err != nil {
 		return err
 	}
 
-	if err := w.writeFooter(indexOffset); err != nil {
+	if err := w.writeFooter(indexOffset, bloomOffset); err != nil {
 		return err
 	}
 	w.tmp = nil
@@ -146,15 +187,23 @@ func (w *Writer) writeIndex() error {
 	return nil
 }
 
-func (w *Writer) writeFooter(indexOffset int64) error {
+func (w *Writer) writeFooter(indexOffset, bloomOffset int64) error {
 	binary.LittleEndian.PutUint64(w.tmp[0:], uint64(indexOffset))
-	if err := w.writeRaw(w.tmp[:8]); err != nil {
+
+	// No filter: keep the 16-byte v1 footer so the file stays byte-identical
+	// to older writers and older readers can still open it.
+	if w.bloom == nil {
+		if err := w.writeRaw(w.tmp[:8]); err != nil {
+			return err
+		}
+		return w.writeRaw(magic)
+	}
+
+	binary.LittleEndian.PutUint64(w.tmp[8:], uint64(bloomOffset))
+	if err := w.writeRaw(w.tmp[:16]); err != nil {
 		return err
 	}
-	if err := w.writeRaw(magic); err != nil {
-		return err
-	}
-	return nil
+	return w.writeRaw(magicBloom)
 }
 
 func (w *Writer) writeRaw(p []byte) error {
